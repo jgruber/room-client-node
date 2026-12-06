@@ -11,6 +11,7 @@
   ],
   "exports": {
     ".": "./browser/room-client.js",
-    "./browser/room-client.js": "./browser/room-client.js"
+    "./browser/room-client.js": "./browser/room-client.js",
+    "./package.json": "./package.json"
   }
 }
