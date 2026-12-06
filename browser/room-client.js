@@ -153,6 +153,15 @@
           self.state = s;
           if (onState) onState(s);
         });
+        // Default: when the server tells us the room went away, alert and
+        // bounce home. Every game does this, so hoist it. Opt out with
+        // opts.suppressRoomDeleted: true if a game wants different handling.
+        if (!opts.suppressRoomDeleted) {
+          sock.on('room_deleted', () => {
+            alert('Room "' + ROOM + '" was deleted.');
+            window.location.href = '/';
+          });
+        }
         return sock;
       },
     };
