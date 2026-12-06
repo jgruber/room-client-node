@@ -1,8 +1,14 @@
-# room-client
+# room-client-node
 
-Shared client-side bootstrap used by every Node game in this workspace
-(gametools, boggle, picturethis, showmedonttellme, trivianight,
-wheeloffortune). Private package — `file:` installs only, no npm.
+The Node implementation of `room-client`: shared client-side bootstrap
+used by every Node game in this workspace (gametools, boggle,
+picturethis, showmedonttellme, trivianight, wheeloffortune).
+
+The browser JS is implementation-agnostic — a future `room-client-python`
+sibling can serve the same client at the same URL (`/room-client/…`)
+so a Python game picks up the shared join/lock flow without porting.
+
+Private package — `file:` installs only, no npm.
 
 ## What it does
 
@@ -72,6 +78,6 @@ Add in each game's `server.js`:
 
 ```js
 app.use('/room-client', express.static(
-  path.join(__dirname, 'node_modules/room-client/browser')
+  path.join(__dirname, 'node_modules/room-client-node/browser')
 ));
 ```
