@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>room-client test</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<style>
+  :root { color-scheme: dark light; }
+  body { font: 15px/1.4 system-ui, sans-serif; margin: 0; padding: 20px; max-width: 760px; }
+  h1 { margin: 0 0 12px; font-size: 20px; }
+  fieldset { border: 1px solid #888; border-radius: 6px; padding: 10px 14px; margin-bottom: 12px; }
+  legend { padding: 0 6px; font-weight: 600; }
+  button { font: inherit; padding: 6px 10px; margin-right: 6px; cursor: pointer; }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  input { font: inherit; padding: 4px 8px; }
+  .pill { display: inline-block; padding: 2px 8px; border-radius: 10px;
+          font-size: 12px; font-weight: 600; margin-left: 6px; }
+  .pill.ok { background: #2a9d8f; color: white; }
+  .pill.off { background: #888; color: white; }
+  pre { background: #111; color: #cfc; padding: 10px; border-radius: 6px;
+        max-height: 320px; overflow-y: auto; font-size: 12px; line-height: 1.3; }
+  .log .ev { color: #fc9; }
+  .log .err { color: #f99; }
+  .log .state { color: #9ff; }
+</style>
+</head>
+<body>
+
+<!-- room-client reads this to know which gradient to paint as the page
+     background. A real game would set this once on <body>; the test
+     harness just shows it's wired. -->
+
+<h1>room-client test <span id="status_pill" class="pill off">disconnected</span></h1>
+
+<fieldset>
+  <legend>Setup</legend>
+  <div>Resolved room code: <code id="room_code">—</code></div>
+  <div>Stored passphrase for this room: <code id="stored_pp">—</code></div>
+  <div>
+    <label>Enter passphrase
+      <input id="pp_input" placeholder="e.g. test123" size="20" />
+    </label>
+    <button id="save_pp">Save</button>
+    <button id="clear_pp">Clear</button>
+  </div>
+</fieldset>
+
+<fieldset>
+  <legend>Connect</legend>
+  <div>
+    <button id="join_host">Join as host</button>
+    <button id="join_player">Join as player</button>
+    <button id="join_display">Join as display</button>
+  </div>
+  <div style="margin-top:8px">
+    <button id="disconnect" disabled>Disconnect</button>
+    <button id="force_bad" title="emit a fake join with a bad passphrase">Force bad passphrase join</button>
+  </div>
+</fieldset>
+
+<fieldset>
+  <legend>Latest state</legend>
+  <pre id="state_dump">—</pre>
+</fieldset>
+
+<fieldset>
+  <legend>Log</legend>
+  <pre id="log" class="log"></pre>
+</fieldset>
+
+<script src="/socket.io/socket.io.js"></script>
+<script src="/room-client/room-client.js"></script>
+<script>
+(function(){
+  const $ = (id) => document.getElementById(id);
+  const log = $('log');
+  function logLine(cls, txt){
+    const t = new Date().toISOString().slice(11,23);
+    const line = document.createElement('div');
+    line.className = cls;
+    line.textContent = `[${t}] ${txt}`;
+    log.appendChild(line);
+    log.scrollTop = log.scrollHeight;
+  }
+
+  // Bootstrap via room-client.
+  window.TC = RoomClient.create({
+    globalName: 'TC',
+    storagePrefix: 'tc:pass:',
+    defaultRoom: 'TESTROOM',
+    accent: '#2a9d8f',
+    bgGradient: 'linear-gradient(135deg, #16222a 0%, #3a6073 50%, #16222a 100%)',
+  });
+
+  const room = TC.room;
+  $('room_code').textContent = room;
+  function refreshStoredPp(){
+    $('stored_pp').textContent = TC.getPassphrase() || '(none)';
+  }
+  refreshStoredPp();
+
+  $('save_pp').addEventListener('click', () => {
+    const v = $('pp_input').value;
+    TC.setPassphrase(v);
+    refreshStoredPp();
+    logLine('ev', 'stored passphrase: ' + JSON.stringify(v));
+  });
+  $('clear_pp').addEventListener('click', () => {
+    TC.setPassphrase('');
+    refreshStoredPp();
+    logLine('ev', 'cleared stored passphrase');
+  });
+
+  function setConnected(ok, label){
+    $('status_pill').className = 'pill ' + (ok ? 'ok' : 'off');
+    $('status_pill').textContent = label;
+    $('disconnect').disabled = !ok;
+  }
+
+  function doJoin(role){
+    const pp = $('pp_input').value;
+    if (pp) TC.setPassphrase(pp);
+    refreshStoredPp();
+    const sock = TC.connect(role, { testTag: 'tc-' + role }, (s) => {
+      $('state_dump').textContent = JSON.stringify(s, null, 2);
+      logLine('state', 'state: ' + JSON.stringify(s));
+    });
+    sock.on('connect', () => {
+      logLine('ev', 'socket connected (' + sock.id + ') as ' + role);
+      setConnected(true, role);
+    });
+    sock.on('disconnect', () => {
+      logLine('ev', 'socket disconnected');
+      setConnected(false, 'disconnected');
+    });
+    sock.on('room_deleted', () => {
+      logLine('err', 'server: room_deleted');
+    });
+  }
+  $('join_host').addEventListener('click', () => doJoin('host'));
+  $('join_player').addEventListener('click', () => doJoin('player'));
+  $('join_display').addEventListener('click', () => doJoin('display'));
+
+  $('disconnect').addEventListener('click', () => {
+    if (TC.socket) TC.socket.disconnect();
+  });
+
+  $('force_bad').addEventListener('click', () => {
+    // Emit a one-off join with a known-bad passphrase to exercise the
+    // locked-screen path without blowing away our stored one.
+    if (!TC.socket) {
+      logLine('err', 'not connected — connect first then click Force');
+      return;
+    }
+    TC.socket.emit('join', { code: TC.room, role: 'player', passphrase: '__WRONG__' }, (reply) => {
+      logLine('ev', 'force-bad reply: ' + JSON.stringify(reply));
+    });
+  });
+})();
+</script>
+</body>
+</html>

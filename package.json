@@ -13,5 +13,12 @@
     ".": "./browser/room-client.js",
     "./browser/room-client.js": "./browser/room-client.js",
     "./package.json": "./package.json"
+  },
+  "scripts": {
+    "test-client": "node test-client/server.js"
+  },
+  "devDependencies": {
+    "express": "^4.19.2",
+    "socket.io": "^4.7.5"
   }
 }
