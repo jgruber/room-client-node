@@ -45,6 +45,29 @@
     const ROOM = (qs('room', DEFAULT_ROOM) || DEFAULT_ROOM).toUpperCase();
     const PASS_KEY = STORAGE_PREFIX + ROOM;
 
+    // Inject the shared widget CSS once per document (regardless of how
+    // many games call create()).
+    if (!document.getElementById('rc-shared-css')) {
+      const st = document.createElement('style');
+      st.id = 'rc-shared-css';
+      st.textContent = `
+.rc-modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 10000; display: flex; align-items: center; justify-content: center; padding: 20px; }
+.rc-modal { background: #1e293b; color: #f1f5f9; border-radius: 12px; padding: 24px; max-width: 420px; width: 100%; box-shadow: 0 10px 40px rgba(0,0,0,0.5); }
+.rc-modal h3 { margin: 0 0 10px; }
+.rc-modal p { margin: 0 0 16px; color: rgba(255,255,255,0.8); }
+.rc-modal-actions { display: flex; gap: 10px; justify-content: flex-end; }
+.rc-btn { padding: 10px 16px; border: 0; border-radius: 6px; font-size: 1rem; cursor: pointer; font-weight: 600; }
+.rc-btn.rc-cancel { background: rgba(255,255,255,0.1); color: #f1f5f9; }
+.rc-btn.rc-primary { background: ${ACCENT}; color: #211a04; }
+.rc-btn.rc-danger { background: #dc2626; color: #fff; }
+.rc-banner { position: fixed; top: 0; left: 0; right: 0; background: #0f766e; color: #ecfeff; padding: 10px 16px; text-align: center; font-size: 0.95rem; z-index: 9999; transform: translateY(-110%); transition: transform 240ms ease-out; }
+.rc-banner.rc-show { transform: translateY(0); }
+.rc-banner-err { background: #991b1b; }
+.rc-reconnect-chip { position: fixed; top: 10px; right: 12px; background: #92400e; color: #fef3c7; padding: 6px 12px; border-radius: 999px; font-size: 0.85rem; z-index: 9998; border: 1px solid rgba(255,255,255,0.15); }
+`;
+      document.head.appendChild(st);
+    }
+
     function getPassphrase() {
       try { return localStorage.getItem(PASS_KEY) || ''; } catch (_) { return ''; }
     }
@@ -122,6 +145,69 @@
       getPassphrase: getPassphrase,
       setPassphrase: setPassphrase,
       showLockedScreen: showLockedScreen,
+
+      // Shared confirm modal. All games use the same look. Returns a
+      // Promise<bool>. Options: title, body, okLabel, cancelLabel, danger.
+      confirmModal(o) {
+        o = o || {};
+        return new Promise((resolve) => {
+          const back = document.createElement('div');
+          back.className = 'rc-modal-backdrop';
+          back.innerHTML =
+            '<div class="rc-modal">'
+            + '<h3>' + (o.title || 'Are you sure?') + '</h3>'
+            + (o.body ? '<p>' + o.body + '</p>' : '')
+            + '<div class="rc-modal-actions">'
+            + '<button class="rc-btn rc-cancel">' + (o.cancelLabel || 'Cancel') + '</button>'
+            + '<button class="rc-btn ' + (o.danger ? 'rc-danger' : 'rc-primary') + ' rc-ok">'
+            +   (o.okLabel || 'OK') + '</button>'
+            + '</div></div>';
+          document.body.appendChild(back);
+          function done(v) { back.remove(); resolve(v); }
+          back.querySelector('.rc-cancel').addEventListener('click', () => done(false));
+          back.querySelector('.rc-ok').addEventListener('click', () => done(true));
+          back.addEventListener('click', (e) => { if (e.target === back) done(false); });
+        });
+      },
+
+      // Transient error / info banner at the top of the viewport. Fades
+      // after ttlMs (default 3 s). Multiple calls replace the previous
+      // banner rather than stack.
+      banner(msg, opts) {
+        opts = opts || {};
+        let el = document.getElementById('rc-banner-' + GLOBAL_NAME);
+        if (!el) {
+          el = document.createElement('div');
+          el.id = 'rc-banner-' + GLOBAL_NAME;
+          el.className = 'rc-banner';
+          document.body.appendChild(el);
+        }
+        el.textContent = msg || '';
+        el.className = 'rc-banner' + (opts.kind === 'error' ? ' rc-banner-err' : '');
+        el.classList.add('rc-show');
+        clearTimeout(el._t);
+        el._t = setTimeout(() => el.classList.remove('rc-show'), opts.ttlMs || 3000);
+      },
+
+      // Title flash + tab-icon marker for "your turn". Call with (true)
+      // when it's the user's turn and the tab isn't visible; (false) to
+      // clear. Safe to call repeatedly — it diffs against the current
+      // title / favicon.
+      yourTurnBadge(on) {
+        const PREFIX = '🔔 ';
+        const base = self._ytBaseTitle || (self._ytBaseTitle = document.title.replace(/^🔔\s*/, ''));
+        if (on && !document.hidden) {
+          // Reset if the tab became visible since we last flagged.
+          document.title = base;
+          return;
+        }
+        if (on) {
+          if (!document.title.startsWith(PREFIX)) document.title = PREFIX + base;
+        } else {
+          document.title = base;
+        }
+      },
+
       connect(role, extra, onState) {
         // Expect global `io` (socket.io-client) to be loaded by the page.
         if (typeof io !== 'function') {
@@ -153,6 +239,21 @@
           self.state = s;
           if (onState) onState(s);
         });
+        // Reconnect chip: a small fixed-position indicator top-right that
+        // appears on disconnect and clears on reconnect. Opted in by games
+        // that never installed one themselves — jparty already has its own,
+        // so we check for an existing "reconnect-chip" element and keep
+        // out of its way.
+        if (!document.getElementById('rc-reconnect-chip') && !document.querySelector('.reconnect-chip')) {
+          const chip = document.createElement('div');
+          chip.id = 'rc-reconnect-chip';
+          chip.className = 'rc-reconnect-chip';
+          chip.textContent = '⚠ Disconnected — retrying…';
+          chip.hidden = true;
+          document.body.appendChild(chip);
+          sock.on('disconnect', () => { chip.hidden = false; });
+          sock.on('connect', () => { chip.hidden = true; });
+        }
         // Default: when the server tells us the room went away, alert and
         // bounce home. Every game does this, so hoist it. Opt out with
         // opts.suppressRoomDeleted: true if a game wants different handling.
