@@ -135,6 +135,18 @@
       input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') { e.preventDefault(); submit(); }
       });
+      // Click on the backdrop (outside the card) returns to the room picker,
+      // matching the "back to room picker" link inside. Escape does the same.
+      overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) window.location.href = '/';
+      });
+      document.addEventListener('keydown', function onKey(e) {
+        if (!document.getElementById(LOCK_ID)) {
+          document.removeEventListener('keydown', onKey);
+          return;
+        }
+        if (e.key === 'Escape') { e.preventDefault(); window.location.href = '/'; }
+      });
     }
 
     const self = {
