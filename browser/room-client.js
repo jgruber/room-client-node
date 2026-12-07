@@ -91,6 +91,18 @@
       }
     })();
 
+    // Prefer the themed modalAlert the host game loaded, fall back to the
+    // browser's native alert if the game page didn't bring modals.js in.
+    function notifyAndGoHome(message, title) {
+      const go = () => { window.location.href = '/'; };
+      if (typeof window.modalAlert === 'function') {
+        window.modalAlert(message, { title: title || 'Notice' }).then(go, go);
+      } else {
+        alert(message);
+        go();
+      }
+    }
+
     function showLockedScreen(errorText) {
       // Avoid stacking overlays on repeated failures.
       const existing = document.getElementById(LOCK_ID);
@@ -242,8 +254,7 @@
               showLockedScreen('Wrong passphrase. Try again.');
             } else if (reply.error === 'room_not_found') {
               setPassphrase('');
-              alert('Room "' + ROOM + '" does not exist. Create it from the home page.');
-              window.location.href = '/';
+              notifyAndGoHome('Room "' + ROOM + '" does not exist. Create it from the home page.', 'Room missing');
             }
           });
         });
@@ -271,8 +282,7 @@
         // opts.suppressRoomDeleted: true if a game wants different handling.
         if (!opts.suppressRoomDeleted) {
           sock.on('room_deleted', () => {
-            alert('Room "' + ROOM + '" was deleted.');
-            window.location.href = '/';
+            notifyAndGoHome('Room "' + ROOM + '" was deleted.', 'Room deleted');
           });
         }
         return sock;
